@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self';" />
+  <title>Interview Copilot</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="hud-shell" id="hudShell">
+    <!-- Clean, Minimal Top HUD Bar -->
+    <header class="hud-bar">
+      <div class="hud-left">
+        <span id="stealthBadge" class="stealth-dot active" title="Stealth ON: Hidden from Zoom, Meet, Teams & OBS">🛡</span>
+
+        <button id="btnListen" class="status-toggle state-idle" title="Click to Pause/Resume Listening (Ctrl+Shift+Space)">
+          <span class="pulse-dot"></span>
+          <span id="pipelineText">Starting...</span>
+        </button>
+
+        <div class="vu-meter" title="Audio Level">
+          <div id="vuFill" class="vu-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-controls">
+        <button id="btnScreenSolve" class="hud-btn accent" title="Solve Coding / Question on Screen (Ctrl+Shift+S)">
+          📷 Screen
+        </button>
+        <button id="btnPeek" class="icon-btn" title="See-Through Mode (Ctrl+Shift+G)">👁</button>
+        <button id="btnCompact" class="icon-btn" title="Collapse / Expand">▲</button>
+        <button id="btnSettings" class="icon-btn" title="Settings, Audio, Mode & Export">⚙</button>
+        <button id="btnHide" class="icon-btn" title="Hide Overlay (Ctrl+Shift+H)">—</button>
+        <button id="btnClose" class="icon-btn close" title="Quit">×</button>
+      </div>
+    </header>
+
+    <!-- Clean Split-Pane Body -->
+    <div class="split-body" id="splitBody">
+      <!-- Left Pane: Questions -->
+      <section class="pane-transcript">
+        <div class="pane-header">
+          <span>Questions</span>
+          <span id="providerTag" class="provider-tag">Smart Auto</span>
+        </div>
+        <div id="transcriptList" class="transcript-list">
+          <div class="transcript-empty" id="transcriptEmpty">
+            Listening automatically...<br />
+            <span>Questions appear here as the interviewer speaks.</span>
+          </div>
+        </div>
+        <div class="manual-bar">
+          <input id="manualInput" type="text" placeholder="Ask a follow-up... (Enter)" autocomplete="off" />
+          <button id="btnSendManual" class="btn-send" title="Send">➤</button>
+        </div>
+      </section>
+
+      <!-- Right Pane: Answer -->
+      <section class="pane-answer">
+        <div class="pane-header">
+          <span>Answer</span>
+          <div class="answer-header-tools">
+            <span id="latencyBadge" class="latency-badge"></span>
+            <button id="btnFontDown" class="mini-tool" title="Smaller text">A-</button>
+            <button id="btnFontUp" class="mini-tool" title="Larger text">A+</button>
+            <button id="btnCopyAnswer" class="mini-tool" title="Copy current answer">📋</button>
+          </div>
+        </div>
+        <div id="answerView" class="answer-view">
+          <div class="answer-empty">
+            <div class="empty-title">Ready for your interview</div>
+            <p>
+              Just speak or let the interviewer ask a question — answers stream here automatically.<br />
+              Press <b>Ctrl+Shift+S</b> anytime to solve a coding problem on screen.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Settings Drawer (All Advanced & Session Controls) -->
+    <aside id="settingsDrawer" class="settings-drawer hidden">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2>Settings</h2>
+          <span id="sttBadge" class="stt-pill">STT: ...</span>
+        </div>
+        <div class="drawer-header-actions">
+          <button id="btnOpenMock" class="btn-mini" title="Practice Mock Interview with AI Grading">🎯 Mock Practice</button>
+          <button id="btnExport" class="btn-mini" title="Export Transcript & Answers (.md)">📄 Export Review</button>
+          <button id="btnClear" class="btn-mini danger" title="Clear Current Session (Ctrl+Shift+C)">🗑 Clear</button>
+          <button id="btnCloseSettings" class="icon-btn">×</button>
+        </div>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-grid">
+          <section class="setting-section">
+            <h4>AI & Audio</h4>
+            <div class="field-row">
+              <label>Answer Engine</label>
+              <select id="cfgProvider">
+                <option value="smart">Smart Auto (Groq ~0.5s + Ollama Fallback)</option>
+                <option value="groq">Groq Cloud Only</option>
+                <option value="ollama">Ollama Local Only (Offline, No API Key)</option>
+              </select>
+            </div>
+
+            <div id="groqFields" class="provider-fields">
+              <div class="field-row">
+                <label>Groq API Key</label>
+                <input id="cfgGroqKey" type="password" placeholder="gsk_..." />
+              </div>
+              <div class="field-row inline-2">
+                <div>
+                  <label>Fast Model</label>
+                  <input id="cfgGroqModel" type="text" value="qwen/qwen3.8-27b" />
+                </div>
+                <div>
+                  <label>Coding Model</label>
+                  <input id="cfgGroqCodingModel" type="text" value="openai/gpt-oss-120b" />
+                </div>
+              </div>
+            </div>
+
+            <div id="ollamaFields" class="provider-fields hidden">
+              <div class="field-row">
+                <div class="label-with-btn">
+                  <label>Ollama URL (Fallback / Offline)</label>
+                  <button id="btnCheckOllama" class="btn-mini">Test Ollama</button>
+                </div>
+                <input id="cfgOllamaUrl" type="text" value="http://127.0.0.1:11434" />
+              </div>
+              <div class="field-row">
+                <label>Ollama Model <span id="ollamaStatusText" class="muted-inline"></span></label>
+                <input id="cfgOllamaModel" type="text" value="qwen2.5-coder:3b" />
+              </div>
+            </div>
+
+            <div class="field-row inline-2">
+              <div>
+                <label>Audio Input</label>
+                <select id="audioSourceSelect">
+                  <option value="system">System Audio</option>
+                  <option value="mic">Microphone</option>
+                  <option value="both">System + Mic</option>
+                </select>
+              </div>
+              <div>
+                <label>Speech-to-Text</label>
+                <select id="cfgSttMode">
+                  <option value="local">Local Whisper (Free)</option>
+                  <option value="cloud">Cloud (Groq)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <label>Local Whisper Model</label>
+              <select id="cfgWhisperModel">
+                <option value="base.en">base.en (Higher Accuracy, +0.3s)</option>
+                <option value="tiny.en">tiny.en (Fastest)</option>
+              </select>
+            </div>
+
+            <div class="field-row checkbox-row">
+              <label>
+                <input id="cfgAutoAnswer" type="checkbox" checked />
+                Auto-Answer when interviewer pauses
+              </label>
+            </div>
+            <div class="field-row checkbox-row">
+              <label>
+                <input id="cfgAutoListen" type="checkbox" checked />
+                Auto-Listen on app startup
+              </label>
+            </div>
+          </section>
+
+          <section class="setting-section">
+            <h4>Interview Context & Stealth</h4>
+            <div class="field-row inline-2">
+              <div>
+                <label>Interview Mode</label>
+                <select id="modeSelect">
+                  <option value="auto">Auto-Detect</option>
+                  <option value="behavioral">Behavioral (STAR)</option>
+                  <option value="coding">Coding / DSA</option>
+                  <option value="system_design">System Design</option>
+                </select>
+              </div>
+              <div>
+                <label>Response Style</label>
+                <select id="cfgStyle">
+                  <option value="concise">Concise Points</option>
+                  <option value="detailed">Detailed</option>
+                  <option value="code_first">Code-First</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <label>Target Role</label>
+              <input id="cfgRole" type="text" placeholder="e.g. Full Stack / Backend Engineer" />
+            </div>
+
+            <div class="field-row">
+              <div class="label-with-btn">
+                <label>GitHub Username (Auto-Knows New Projects)</label>
+                <button id="btnSyncGitHub" class="btn-mini">🔄 Sync GitHub</button>
+              </div>
+              <input id="cfgGithubUser" type="text" placeholder="your-github-username" />
+            </div>
+
+            <div class="field-row">
+              <div class="label-with-btn">
+                <label>Resume / Master Profile</label>
+                <button id="btnUploadResume" class="btn-mini">Upload PDF / TXT</button>
+              </div>
+              <textarea id="cfgResume" rows="2" placeholder="Paste resume or upload PDF/TXT..."></textarea>
+            </div>
+
+            <div class="field-row">
+              <label>Job Description</label>
+              <textarea id="cfgJD" rows="2" placeholder="Paste job description..."></textarea>
+            </div>
+
+            <div class="field-row checkbox-row">
+              <label>
+                <input id="cfgContentProtection" type="checkbox" checked />
+                Hide from Screen Share (Zoom / Meet / Teams)
+              </label>
+            </div>
+
+            <div class="field-row inline-2">
+              <div>
+                <label>Opacity: <span id="opacityVal">94%</span></label>
+                <input id="cfgOpacity" type="range" min="35" max="100" value="94" />
+              </div>
+              <div>
+                <label>Pause: <span id="silenceVal">1100ms</span></label>
+                <input id="cfgSilenceMs" type="range" min="600" max="2500" step="100" value="1100" />
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button id="btnSaveSettings" class="btn-primary full-width">Save &amp; Apply</button>
+      </div>
+    </aside>
+
+    <!-- Mock Interview Practice Drawer -->
+    <aside id="mockDrawer" class="settings-drawer hidden">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2>🎯 Mock Interview Practice</h2>
+        </div>
+        <div class="drawer-header-actions">
+          <select id="mockTopicSelect" class="hud-select">
+            <option value="mixed">Mixed (Tech + Behavioral)</option>
+            <option value="behavioral">Behavioral (STAR)</option>
+            <option value="coding">Coding / System Design</option>
+            <option value="resume">My Resume &amp; Projects</option>
+          </select>
+          <button id="btnMockVoice" class="btn-mini" title="Read questions aloud">🔊 Voice On</button>
+          <button id="btnCloseMock" class="icon-btn">×</button>
+        </div>
+      </div>
+
+      <div class="drawer-body mock-body">
+        <div class="mock-question-box">
+          <div class="mock-q-header">
+            <span>INTERVIEWER QUESTION</span>
+            <button id="btnMockNewQ" class="btn-mini">Next Question</button>
+          </div>
+          <div id="mockQuestionText" class="mock-q-text">Click "Next Question" to start your mock interview.</div>
+        </div>
+
+        <div class="mock-answer-box">
+          <div class="mock-q-header">
+            <span>YOUR ANSWER</span>
+            <button id="btnMockRecord" class="btn-mini">🎙 Speak Answer</button>
+          </div>
+          <textarea id="mockAnswerInput" rows="3" placeholder="Speak using the mic button or type your answer here..."></textarea>
+          <button id="btnMockGrade" class="btn-primary full-width">Grade My Answer</button>
+        </div>
+
+        <div id="mockFeedbackView" class="mock-feedback hidden"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

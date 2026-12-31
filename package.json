@@ -1,0 +1,50 @@
+{
+  "name": "interview-copilot",
+  "version": "1.0.0",
+  "description": "Stealth real-time AI interview copilot with system audio loopback, resume/JD context, and screen-share-hidden overlay.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/verify.js",
+    "build:win": "electron-builder --win dir"
+  },
+  "keywords": [
+    "interview",
+    "copilot",
+    "ai",
+    "electron",
+    "overlay"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "pdf-parse": "^1.1.1"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.yashdixit.interviewcopilot",
+    "productName": "Interview Copilot",
+    "asar": true,
+    "afterPack": "scripts/apply-fuses.js",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stt",
+        "to": "stt"
+      }
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    }
+  }
+}
