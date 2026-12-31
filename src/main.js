@@ -8,6 +8,7 @@ const {
   dialog,
   screen,
   safeStorage,
+  clipboard,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -285,10 +286,10 @@ function createWindow() {
     mainWindow.setOpacity(Math.min(1, Math.max(0.18, config.opacity)));
   }
 
-  // Security: deny all permissions except local media capture
+  // Security: deny all permissions except local media & clipboard write
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     const isLocalFile = !details?.requestingUrl || details.requestingUrl.startsWith('file://');
-    if (isLocalFile && permission === 'media') {
+    if (isLocalFile && (permission === 'media' || permission === 'clipboard-sanitized-write')) {
       return callback(true);
     }
     return callback(false);
@@ -477,6 +478,11 @@ ipcMain.handle('set-opacity', (_event, value) => {
 
 ipcMain.handle('capture-screen', async () => {
   return await capturePrimaryScreenBase64();
+});
+
+ipcMain.handle('copy-text', (_event, text) => {
+  clipboard.writeText(String(text || ''));
+  return true;
 });
 
 ipcMain.handle('export-session', async (_event, items) => {

@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('copilotAPI', {
   setContentProtection: (enabled) => ipcRenderer.invoke('set-content-protection', enabled),
   setOpacity: (value) => ipcRenderer.invoke('set-opacity', value),
   captureScreen: () => ipcRenderer.invoke('capture-screen'),
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
   exportSession: (items) => ipcRenderer.invoke('export-session', items),
   parseResumeFile: () => ipcRenderer.invoke('parse-resume-file'),
   windowAction: (action) => ipcRenderer.invoke('window-action', action),

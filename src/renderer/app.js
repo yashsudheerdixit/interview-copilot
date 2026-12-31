@@ -296,14 +296,13 @@ api.onStreamError(({ requestId, error }) => {
   setPipelineState(isListening ? 'listening' : 'idle', isListening ? 'Listening' : 'Idle');
 });
 
-answerView.addEventListener('click', (e) => {
+answerView.addEventListener('click', async (e) => {
   const btn = e.target.closest('.copy-btn');
   if (!btn) return;
   const code = btn.closest('.code-block-wrap')?.querySelector('code')?.textContent || '';
-  navigator.clipboard.writeText(code).then(() => {
-    btn.textContent = 'Copied!';
-    setTimeout(() => (btn.textContent = 'Copy'), 1200);
-  });
+  await api.copyText(code);
+  btn.textContent = 'Copied!';
+  setTimeout(() => (btn.textContent = 'Copy'), 1200);
 });
 
 // Audio Capture & VAD
@@ -614,13 +613,12 @@ btnFontUp.addEventListener('click', async () => {
   await api.saveConfig(config);
 });
 
-btnCopyAnswer.addEventListener('click', () => {
+btnCopyAnswer.addEventListener('click', async () => {
   const item = qaItems.find((x) => x.id === selectedId);
   if (!item || !item.answer) return;
-  navigator.clipboard.writeText(item.answer).then(() => {
-    btnCopyAnswer.textContent = '✓';
-    setTimeout(() => { btnCopyAnswer.textContent = '📋'; }, 1200);
-  });
+  await api.copyText(item.answer);
+  btnCopyAnswer.textContent = '✓';
+  setTimeout(() => { btnCopyAnswer.textContent = '📋'; }, 1200);
 });
 
 btnSaveSettings.addEventListener('click', async () => {
