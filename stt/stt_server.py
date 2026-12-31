@@ -1,9 +1,10 @@
 import io
 import json
 import os
-import sys
-import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import av
+import numpy as np
 
 MODEL_SIZE = os.environ.get("WHISPER_MODEL", "tiny.en")
 model = None
@@ -15,6 +16,19 @@ def get_model():
         from faster_whisper import WhisperModel
         model = WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8", cpu_threads=4)
     return model
+
+
+def decode_audio_bytes(audio_bytes):
+    """Decode any audio container (webm/opus, wav, ogg) to 16kHz mono float32 numpy array."""
+    resampler = av.AudioResampler(format="fltp", layout="mono", rate=16000)
+    frames = []
+    with av.open(io.BytesIO(audio_bytes)) as container:
+        for frame in container.decode(audio=0):
+            for resampled in resampler.resample(frame):
+                frames.append(resampled.to_ndarray().flatten())
+    if not frames:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(frames).astype(np.float32, copy=False)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,15 +58,18 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        tmp_path = None
         try:
-            with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
-                tmp.write(audio_bytes)
-                tmp_path = tmp.name
+            audio_arr = decode_audio_bytes(audio_bytes)
+            if audio_arr.size < 1600:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"text": ""}).encode())
+                return
 
             m = get_model()
             segments, _ = m.transcribe(
-                tmp_path,
+                audio_arr,
                 beam_size=1,
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 300},
@@ -68,12 +85,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"error": str(e)}).encode())
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
 
 
 if __name__ == "__main__":

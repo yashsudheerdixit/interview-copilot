@@ -63,6 +63,8 @@ const silenceVal = document.getElementById('silenceVal');
 let config = {};
 let isListening = false;
 let isStartingListening = false;
+let activeAudioSource = 'system';
+let pausedForMock = false;
 let isCompact = false;
 let isPeek = false;
 let autoAnswer = true;
@@ -338,6 +340,7 @@ async function startListening() {
     }
 
     isListening = true;
+    activeAudioSource = sourceMode;
     setPipelineState('listening', 'Listening');
     startRecorderCycle();
     monitorVAD();
@@ -650,6 +653,11 @@ btnSaveSettings.addEventListener('click', async () => {
   updateProviderTag();
   updateSttBadge(await api.getSttStatus());
   settingsDrawer.classList.add('hidden');
+
+  if (isListening && audioSourceSelect.value !== activeAudioSource) {
+    stopListening();
+    startListening();
+  }
 });
 
 api.onHotkey((type, data) => {
@@ -724,11 +732,19 @@ let currentMockQuestion = '';
 btnOpenMock.addEventListener('click', () => {
   settingsDrawer.classList.add('hidden');
   mockDrawer.classList.remove('hidden');
+  if (isListening) {
+    pausedForMock = true;
+    stopListening();
+  }
 });
 
 btnCloseMock.addEventListener('click', () => {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
   mockDrawer.classList.add('hidden');
+  if (pausedForMock) {
+    pausedForMock = false;
+    startListening();
+  }
 });
 
 btnMockVoice.addEventListener('click', () => {
