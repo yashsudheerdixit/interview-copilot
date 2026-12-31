@@ -790,6 +790,7 @@ btnMockNewQ.addEventListener('click', async () => {
 });
 
 btnMockRecord.addEventListener('click', async () => {
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
   if (mockRecorder && mockRecorder.state !== 'inactive') {
     mockRecorder.stop();
     btnMockRecord.textContent = 'Transcribing...';
@@ -835,7 +836,11 @@ btnMockRecord.addEventListener('click', async () => {
 
 btnMockGrade.addEventListener('click', async () => {
   const ans = mockAnswerInput.value.trim();
-  if (!currentMockQuestion || !ans) return;
+  if (!currentMockQuestion) {
+    mockQuestionText.textContent = 'Click "Next Question" first to get a question!';
+    return;
+  }
+  if (!ans) return;
   btnMockGrade.disabled = true;
   btnMockGrade.textContent = 'Grading...';
   try {
