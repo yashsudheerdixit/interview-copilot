@@ -172,6 +172,7 @@ async function transcribeWithLocalWhisper(sttPort, audioBase64) {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: buffer,
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {
     const errText = await res.text();
@@ -194,6 +195,7 @@ async function transcribeWithGroqWhisper(config, audioBase64, mimeType = 'audio/
     method: 'POST',
     headers: { Authorization: `Bearer ${config.groqApiKey}` },
     body: formData,
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {
     const errText = await res.text();

@@ -595,6 +595,9 @@ btnSyncGitHub.addEventListener('click', async () => {
       config.githubProjectsSummary = res.summary;
       btnSyncGitHub.textContent = 'Synced ✓';
       setTimeout(() => { btnSyncGitHub.textContent = '🔄 Sync GitHub'; }, 2200);
+    } else {
+      btnSyncGitHub.textContent = 'Sync Failed';
+      setTimeout(() => { btnSyncGitHub.textContent = '🔄 Sync GitHub'; }, 2200);
     }
   } catch (err) {
     btnSyncGitHub.textContent = 'Sync Failed';
@@ -740,6 +743,13 @@ btnOpenMock.addEventListener('click', () => {
 
 btnCloseMock.addEventListener('click', () => {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
+  if (mockRecorder && mockRecorder.state !== 'inactive') {
+    mockRecorder.stop();
+  }
+  if (mockRecStream) {
+    mockRecStream.getTracks().forEach((t) => t.stop());
+    mockRecStream = null;
+  }
   mockDrawer.classList.add('hidden');
   if (pausedForMock) {
     pausedForMock = false;
