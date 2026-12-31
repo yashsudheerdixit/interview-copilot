@@ -485,6 +485,39 @@ async function runMockInterviewAction(config, { action, topic = 'mixed', questio
   return output.trim();
 }
 
+async function syncActiveGroqModels(config) {
+  if (!config.groqApiKey) return { updated: false, models: [] };
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${config.groqApiKey}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return { updated: false, models: [] };
+    const json = await res.json();
+    const chatModels = (json.data || [])
+      .filter((m) => m.active !== false)
+      .map((m) => m.id)
+      .filter((id) => !/whisper|guard|orpheus|tts|embed/i.test(id));
+
+    if (chatModels.length === 0) return { updated: false, models: [] };
+
+    let updated = false;
+    if (!chatModels.includes(config.groqModel)) {
+      config.groqModel =
+        chatModels.find((id) => /qwen|llama.*8b|flash/i.test(id)) || chatModels[0];
+      updated = true;
+    }
+    if (!chatModels.includes(config.groqCodingModel)) {
+      config.groqCodingModel =
+        chatModels.find((id) => /120b|70b|qwen/i.test(id)) || chatModels[0];
+      updated = true;
+    }
+    return { updated, models: chatModels };
+  } catch {
+    return { updated: false, models: [] };
+  }
+}
+
 module.exports = {
   streamInterviewAnswer,
   transcribeAudioChunk,
@@ -492,5 +525,6 @@ module.exports = {
   checkOllamaStatus,
   fetchGitHubProjectsSummary,
   runMockInterviewAction,
+  syncActiveGroqModels,
   selectGroqModel,
 };

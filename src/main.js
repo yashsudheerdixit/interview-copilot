@@ -20,6 +20,7 @@ const {
   checkOllamaStatus,
   fetchGitHubProjectsSummary,
   runMockInterviewAction,
+  syncActiveGroqModels,
 } = require('./ai-service');
 
 let mainWindow = null;
@@ -324,6 +325,15 @@ function createWindow() {
 
   if ((config.sttMode || 'local') === 'local') {
     startLocalSttServer(config.whisperModel || 'base.en');
+  }
+
+  // Silently validate & auto-update active Groq models on startup
+  if (config.groqApiKey) {
+    syncActiveGroqModels(config).then((res) => {
+      if (res.updated) {
+        saveConfig(config);
+      }
+    }).catch(() => {});
   }
 }
 
