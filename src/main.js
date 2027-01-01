@@ -192,6 +192,7 @@ function startLocalSttServer(whisperModel = 'base.en') {
   sttProcess = proc;
 
   proc.on('error', (err) => {
+    if (sttProcess !== proc) return;
     sttProcess = null;
     sttPort = null;
     sttStatus = 'error';
@@ -200,6 +201,7 @@ function startLocalSttServer(whisperModel = 'base.en') {
   });
 
   proc.stdout.on('data', (chunk) => {
+    if (sttProcess !== proc) return;
     const text = chunk.toString();
     const match = text.match(/READY\s+(\d+)/);
     if (match) {
@@ -210,6 +212,7 @@ function startLocalSttServer(whisperModel = 'base.en') {
   });
 
   proc.stderr.on('data', (chunk) => {
+    if (sttProcess !== proc) return;
     const msg = chunk.toString().trim();
     if (msg) {
       console.error('[STT stderr]', msg);
@@ -220,12 +223,10 @@ function startLocalSttServer(whisperModel = 'base.en') {
   });
 
   proc.on('exit', (code) => {
-    const wasStoppedIntentionally = sttProcess === null;
+    if (sttProcess !== proc) return;
     sttProcess = null;
     sttPort = null;
-    if (wasStoppedIntentionally) {
-      sttStatus = 'stopped';
-    } else if (sttStatus !== 'ready') {
+    if (sttStatus !== 'ready') {
       sttStatus = 'error';
       sttError = sttError || `Exited with code ${code}`;
     } else {
@@ -424,15 +425,51 @@ ipcMain.handle('load-config', () => {
   };
 });
 
+const ALLOWED_CONFIG_KEYS = new Set([
+  'provider',
+  'sttMode',
+  'whisperModel',
+  'ollamaUrl',
+  'ollamaModel',
+  'groqApiKey',
+  'groqModel',
+  'groqCodingModel',
+  'githubUsername',
+  'githubProjectsSummary',
+  'resumeText',
+  'jobDescription',
+  'roleTitle',
+  'interviewMode',
+  'responseStyle',
+  'fontSize',
+  'autoListen',
+  'autoAnswer',
+  'contentProtection',
+  'opacity',
+  'silenceMs',
+  'vadThreshold',
+]);
+
 ipcMain.handle('save-config', (_event, incoming) => {
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return false;
   const existing = loadConfig();
-  const merged = { ...existing, ...incoming };
-  // Keep existing encrypted key if user left key field blank
-  if (!incoming.groqApiKey || incoming.groqApiKey.startsWith('••••')) {
-    merged.groqApiKey = existing.groqApiKey;
+  const merged = { ...existing };
+  for (const key of Object.keys(incoming)) {
+    if (!ALLOWED_CONFIG_KEYS.has(key)) continue;
+    merged[key] = incoming[key];
   }
-  const modelChanged = incoming.whisperModel && incoming.whisperModel !== existing.whisperModel;
+  // Keep existing encrypted key if user left key field blank or masked
+  if (typeof incoming.groqApiKey !== 'string' || !incoming.groqApiKey.trim() || incoming.groqApiKey.startsWith('••••')) {
+    merged.groqApiKey = existing.groqApiKey;
+  } else {
+    merged.groqApiKey = incoming.groqApiKey.trim();
+  }
+  merged.opacity = Math.min(1, Math.max(0.35, Number(merged.opacity) || 0.94));
+  merged.silenceMs = Math.min(4000, Math.max(500, Math.round(Number(merged.silenceMs) || 1100)));
+  merged.fontSize = Math.min(20, Math.max(11, Math.round(Number(merged.fontSize) || 14)));
+  merged.vadThreshold = Math.min(0.2, Math.max(0.005, Number(merged.vadThreshold) || 0.018));
+
+  const modelChanged = incoming.whisperModel && merged.whisperModel !== existing.whisperModel;
   const ok = saveConfig(merged);
   if ((merged.sttMode || 'local') === 'local') {
     if (modelChanged && sttProcess) {
@@ -446,14 +483,18 @@ ipcMain.handle('save-config', (_event, incoming) => {
 });
 
 ipcMain.handle('sync-github', async (_event, username) => {
-  const cfg = loadConfig();
-  const user = (typeof username === 'string' && username.trim()) || cfg.githubUsername || '';
-  if (!user) return { ok: false, error: 'Enter a GitHub username first' };
-  const summary = await fetchGitHubProjectsSummary(user);
-  cfg.githubUsername = user;
-  cfg.githubProjectsSummary = summary;
-  saveConfig(cfg);
-  return { ok: true, summary };
+  try {
+    const cfg = loadConfig();
+    const user = (typeof username === 'string' && username.trim()) || cfg.githubUsername || '';
+    if (!user) return { ok: false, error: 'Enter a GitHub username first' };
+    const summary = await fetchGitHubProjectsSummary(user);
+    cfg.githubUsername = user;
+    cfg.githubProjectsSummary = summary;
+    saveConfig(cfg);
+    return { ok: true, summary };
+  } catch (err) {
+    return { ok: false, error: err.message || 'GitHub sync failed' };
+  }
 });
 
 ipcMain.handle('get-stt-status', () => ({
@@ -507,8 +548,9 @@ ipcMain.handle('export-session', async (_event, items) => {
   const md = buildSessionMarkdown(items, config);
 
   try {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
     const defaultName = `Interview-Review-${new Date().toISOString().slice(0, 10)}.md`;
-    const result = await dialog.showSaveDialog(mainWindow, {
+    const result = await dialog.showSaveDialog(parentWin, {
       title: 'Export Interview Transcript & Answers',
       defaultPath: path.join(app.getPath('documents'), defaultName),
       filters: [
@@ -533,7 +575,8 @@ ipcMain.handle('export-session', async (_event, items) => {
 
 ipcMain.handle('parse-resume-file', async () => {
   try {
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const result = await dialog.showOpenDialog(parentWin, {
       title: 'Select Resume / CV',
       properties: ['openFile'],
       filters: [
@@ -576,8 +619,15 @@ ipcMain.handle('window-action', (_event, action) => {
 });
 
 ipcMain.handle('transcribe-audio', async (_event, payload) => {
+  if (!payload || typeof payload !== 'object' || typeof payload.audioBase64 !== 'string' || !payload.audioBase64) {
+    throw new Error('Invalid audio payload');
+  }
   const config = loadConfig();
-  return await transcribeAudioChunk(config, { ...payload, sttPort });
+  return await transcribeAudioChunk(config, {
+    audioBase64: payload.audioBase64,
+    mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : 'audio/webm',
+    sttPort,
+  });
 });
 
 ipcMain.handle('generate-answer', async (event, payload) => {
@@ -588,10 +638,26 @@ ipcMain.handle('generate-answer', async (event, payload) => {
   const currentController = new AbortController();
   activeAbortController = currentController;
   const requestId = String(payload.requestId || '');
+  const cleanPayload = {
+    requestId,
+    questionText: typeof payload.questionText === 'string' ? payload.questionText : '',
+    audioBase64: typeof payload.audioBase64 === 'string' ? payload.audioBase64 : '',
+    mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : 'audio/webm',
+    imageBase64: typeof payload.imageBase64 === 'string' ? payload.imageBase64 : '',
+    history: Array.isArray(payload.history)
+      ? payload.history
+          .filter((t) => t && typeof t === 'object')
+          .slice(-4)
+          .map((t) => ({
+            question: typeof t.question === 'string' ? t.question.slice(0, 2000) : '',
+            answer: typeof t.answer === 'string' ? t.answer.slice(0, 4000) : '',
+          }))
+      : [],
+  };
   const config = loadConfig();
 
   try {
-    await streamInterviewAnswer(config, payload, {
+    await streamInterviewAnswer(config, cleanPayload, {
       signal: currentController.signal,
       sttPort,
       onChunk: (textChunk) => {
@@ -647,16 +713,30 @@ ipcMain.handle('mock-interview', async (_event, payload) => {
   return await runMockInterviewAction(config, payload);
 });
 
-app.whenReady().then(() => {
-  createWindow();
-  registerShortcuts();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      isVisible = true;
     }
   });
-});
+
+  app.whenReady().then(() => {
+    createWindow();
+    registerShortcuts();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  });
+}
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();

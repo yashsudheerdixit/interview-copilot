@@ -31,7 +31,12 @@ def decode_audio_bytes(audio_bytes):
     return np.concatenate(frames).astype(np.float32, copy=False)
 
 
+MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB safety cap
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
     def log_message(self, format, *args):
         pass
 
@@ -51,7 +56,22 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            self.send_response(400)
+            self.end_headers()
+            return
+
+        if length <= 0:
+            self.send_response(400)
+            self.end_headers()
+            return
+        if length > MAX_AUDIO_BYTES:
+            self.send_response(413)
+            self.end_headers()
+            return
+
         audio_bytes = self.rfile.read(length)
         if not audio_bytes:
             self.send_response(400)

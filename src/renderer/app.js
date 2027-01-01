@@ -63,6 +63,7 @@ const silenceVal = document.getElementById('silenceVal');
 let config = {};
 let isListening = false;
 let isStartingListening = false;
+let listenSessionId = 0;
 let activeAudioSource = 'system';
 let pausedForMock = false;
 let isCompact = false;
@@ -157,7 +158,12 @@ function renderMarkdown(md) {
         inList = false;
       }
       if (line.trim() === '') continue;
-      html += line.startsWith('\uE000CODEBLOCK_') ? line : `<p>${line}</p>`;
+      const headingMatch = line.match(/^\s*#{1,3}\s+(.*)$/);
+      if (headingMatch) {
+        html += `<p><strong>${headingMatch[1]}</strong></p>`;
+      } else {
+        html += line.startsWith('\uE000CODEBLOCK_') ? line : `<p>${line}</p>`;
+      }
     }
   }
   if (inList) html += '</ul>';
@@ -318,6 +324,7 @@ answerView.addEventListener('click', async (e) => {
 async function startListening() {
   if (isListening || isStartingListening) return;
   isStartingListening = true;
+  const sessionId = ++listenSessionId;
   const sourceMode = audioSourceSelect.value;
 
   try {
@@ -329,6 +336,10 @@ async function startListening() {
     if (sourceMode === 'system' || sourceMode === 'both') {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       displayStream.getVideoTracks().forEach((t) => t.stop());
+      if (sessionId !== listenSessionId) {
+        displayStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       if (displayStream.getAudioTracks().length === 0) {
         throw new Error('No system loopback audio track available.');
       }
@@ -340,26 +351,34 @@ async function startListening() {
 
     if (sourceMode === 'mic' || sourceMode === 'both') {
       const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (sessionId !== listenSessionId) {
+        micStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       activeStreamsList.push(micStream);
       const micSrc = audioCtx.createMediaStreamSource(micStream);
       micSrc.connect(mixedDest);
       micSrc.connect(analyser);
     }
 
+    if (sessionId !== listenSessionId) return;
     isListening = true;
     activeAudioSource = sourceMode;
     setPipelineState('listening', 'Listening');
     startRecorderCycle();
     monitorVAD();
   } catch (err) {
-    stopListening();
-    showSafeError(answerView, err.message);
+    if (sessionId === listenSessionId) {
+      stopListening();
+      showSafeError(answerView, err.message);
+    }
   } finally {
     isStartingListening = false;
   }
 }
 
 function stopListening() {
+  listenSessionId++;
   isListening = false;
   if (vadRafId) cancelAnimationFrame(vadRafId);
   vadRafId = null;
@@ -557,6 +576,11 @@ function updateProviderTag() {
 cfgProvider.addEventListener('change', updateProviderFields);
 cfgOpacity.addEventListener('input', () => {
   opacityVal.textContent = `${cfgOpacity.value}%`;
+  if (isPeek) {
+    isPeek = false;
+    hudShell.classList.remove('peek-mode');
+    btnPeek.classList.remove('active-peek');
+  }
   api.setOpacity(Number(cfgOpacity.value) / 100);
 });
 cfgSilenceMs.addEventListener('input', () => {
@@ -567,7 +591,14 @@ btnSettings.addEventListener('click', () => {
   if (isCompact) btnCompact.click();
   settingsDrawer.classList.remove('hidden');
 });
-btnCloseSettings.addEventListener('click', () => settingsDrawer.classList.add('hidden'));
+btnCloseSettings.addEventListener('click', () => {
+  settingsDrawer.classList.add('hidden');
+  // Restore saved opacity if user closed Settings without saving
+  const opPct = Math.round((config.opacity || 0.94) * 100);
+  cfgOpacity.value = opPct;
+  opacityVal.textContent = `${opPct}%`;
+  if (!isPeek) api.setOpacity(config.opacity || 0.94);
+});
 
 btnCheckOllama.addEventListener('click', async () => {
   ollamaStatusText.textContent = 'Checking...';
@@ -665,6 +696,12 @@ btnSaveSettings.addEventListener('click', async () => {
   };
   await api.saveConfig(config);
   await api.setContentProtection(config.contentProtection);
+  if (isPeek) {
+    isPeek = false;
+    hudShell.classList.remove('peek-mode');
+    btnPeek.classList.remove('active-peek');
+  }
+  await api.setOpacity(config.opacity);
   stealthBadge.classList.toggle('active', config.contentProtection);
   updateProviderTag();
   updateSttBadge(await api.getSttStatus());
@@ -743,6 +780,7 @@ let mockVoiceEnabled = true;
 let mockRecorder = null;
 let mockRecStream = null;
 let mockChunks = [];
+let mockCancelled = false;
 let currentMockQuestion = '';
 
 btnOpenMock.addEventListener('click', () => {
@@ -756,6 +794,7 @@ btnOpenMock.addEventListener('click', () => {
 
 btnCloseMock.addEventListener('click', () => {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
+  mockCancelled = true;
   if (mockRecorder && mockRecorder.state !== 'inactive') {
     mockRecorder.stop();
   }
@@ -763,6 +802,7 @@ btnCloseMock.addEventListener('click', () => {
     mockRecStream.getTracks().forEach((t) => t.stop());
     mockRecStream = null;
   }
+  btnMockRecord.textContent = '🎙 Speak Answer';
   mockDrawer.classList.add('hidden');
   if (pausedForMock) {
     pausedForMock = false;
@@ -810,26 +850,48 @@ btnMockRecord.addEventListener('click', async () => {
     return;
   }
   try {
-    mockRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mockCancelled = false;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (mockCancelled) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    mockRecStream = stream;
     mockChunks = [];
-    mockRecorder = new MediaRecorder(mockRecStream);
-    mockRecorder.ondataavailable = (e) => {
+    const rec = new MediaRecorder(stream);
+    mockRecorder = rec;
+    rec.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) mockChunks.push(e.data);
     };
-    mockRecorder.onstop = async () => {
-      mockRecStream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(mockChunks, { type: 'audio/webm' });
-      const base64 = await new Promise((resolve) => {
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (mockRecStream === stream) mockRecStream = null;
+      if (mockRecorder === rec) mockRecorder = null;
+      if (mockCancelled) {
+        btnMockRecord.textContent = '🎙 Speak Answer';
+        return;
+      }
+      const blob = new Blob(mockChunks, { type: rec.mimeType || 'audio/webm' });
+      if (blob.size < 1000) {
+        btnMockRecord.textContent = '🎙 Speak Answer';
+        return;
+      }
+      const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => {
           const s = String(reader.result || '');
           const idx = s.indexOf(',');
           resolve(idx !== -1 ? s.slice(idx + 1) : '');
         };
+        reader.onerror = () => reject(new Error('Failed to encode recorded audio'));
         reader.readAsDataURL(blob);
-      });
+      }).catch(() => '');
+      if (!base64) {
+        btnMockRecord.textContent = '🎙 Speak Answer';
+        return;
+      }
       try {
-        const text = await api.transcribeAudio({ audioBase64: base64, mimeType: 'audio/webm' });
+        const text = await api.transcribeAudio({ audioBase64: base64, mimeType: rec.mimeType || 'audio/webm' });
         mockAnswerInput.value = (mockAnswerInput.value ? `${mockAnswerInput.value} ` : '') + (text || '');
       } catch (err) {
         showSafeError(mockFeedbackView, err.message);
@@ -838,7 +900,7 @@ btnMockRecord.addEventListener('click', async () => {
         btnMockRecord.textContent = '🎙 Speak Answer';
       }
     };
-    mockRecorder.start();
+    rec.start();
     btnMockRecord.textContent = '⏹ Stop Recording';
   } catch (err) {
     btnMockRecord.textContent = '🎙 Speak Answer';

@@ -261,13 +261,13 @@ function selectGroqModel(config, payload, questionText) {
   return config.groqModel || 'qwen/qwen3.8-27b';
 }
 
-async function streamGroq(config, questionText, payload, { signal, onChunk }) {
+async function streamGroq(config, questionText, payload, { signal, onChunk, systemPromptOverride }) {
   if (!config.groqApiKey) {
     throw new Error('Groq API key is missing. Open Settings (⚙) to add your key.');
   }
 
   const model = selectGroqModel(config, payload, questionText);
-  const messages = [{ role: 'system', content: buildSystemPrompt(config) }];
+  const messages = [{ role: 'system', content: systemPromptOverride || buildSystemPrompt(config) }];
 
   if (Array.isArray(payload.history)) {
     for (const turn of payload.history.slice(-4)) {
@@ -304,11 +304,11 @@ async function streamGroq(config, questionText, payload, { signal, onChunk }) {
   });
 }
 
-async function streamOllama(config, questionText, payload, { signal, onChunk }) {
+async function streamOllama(config, questionText, payload, { signal, onChunk, systemPromptOverride }) {
   const baseUrl = validateLoopbackUrl(config.ollamaUrl);
   const model = config.ollamaModel || 'qwen2.5-coder:3b';
 
-  const messages = [{ role: 'system', content: buildSystemPrompt(config) }];
+  const messages = [{ role: 'system', content: systemPromptOverride || buildSystemPrompt(config) }];
   if (Array.isArray(payload.history)) {
     for (const turn of payload.history.slice(-4)) {
       if (turn.question) messages.push({ role: 'user', content: turn.question });
@@ -349,7 +349,7 @@ async function streamOllama(config, questionText, payload, { signal, onChunk }) 
 }
 
 async function streamInterviewAnswer(config, payload, callbacks) {
-  const { signal, sttPort, onChunk, onTranscript } = callbacks;
+  const { signal, sttPort, onChunk, onTranscript, systemPromptOverride } = callbacks;
   const questionText = await resolveInputToText(config, payload, { sttPort, onTranscript });
   if (signal && signal.aborted) {
     const abortErr = new Error('Aborted');
@@ -361,11 +361,11 @@ async function streamInterviewAnswer(config, payload, callbacks) {
   const provider = config.provider || 'smart';
 
   if (provider === 'ollama') {
-    return await streamOllama(config, questionText, payload, { signal, onChunk });
+    return await streamOllama(config, questionText, payload, { signal, onChunk, systemPromptOverride });
   }
 
   if (provider === 'groq') {
-    return await streamGroq(config, questionText, payload, { signal, onChunk });
+    return await streamGroq(config, questionText, payload, { signal, onChunk, systemPromptOverride });
   }
 
   // Smart Auto-Router: Try Groq (~0.3s-1.5s) first, automatically fallback to Ollama if Groq fails
@@ -374,6 +374,7 @@ async function streamInterviewAnswer(config, payload, callbacks) {
     try {
       await streamGroq(config, questionText, payload, {
         signal,
+        systemPromptOverride,
         onChunk: (chunk) => {
           emittedAny = true;
           onChunk(chunk);
@@ -384,7 +385,7 @@ async function streamInterviewAnswer(config, payload, callbacks) {
       if (groqErr.name === 'AbortError' || emittedAny) throw groqErr;
       // Fallback to local Ollama automatically
       try {
-        await streamOllama(config, questionText, payload, { signal, onChunk });
+        await streamOllama(config, questionText, payload, { signal, onChunk, systemPromptOverride });
         return;
       } catch (ollamaErr) {
         throw new Error(`Groq failed (${groqErr.message}) & Ollama fallback failed (${ollamaErr.message})`);
@@ -392,7 +393,7 @@ async function streamInterviewAnswer(config, payload, callbacks) {
     }
   }
 
-  return await streamOllama(config, questionText, payload, { signal, onChunk });
+  return await streamOllama(config, questionText, payload, { signal, onChunk, systemPromptOverride });
 }
 
 async function checkOllamaStatus(ollamaUrl = 'http://127.0.0.1:11434') {
@@ -469,11 +470,17 @@ async function runMockInterviewAction(config, { action, topic = 'mixed', questio
     throw new Error('Unknown mock interview action');
   }
 
+  const systemPromptOverride =
+    action === 'generate-question'
+      ? 'You are a senior technical interviewer conducting a live interview. Output ONLY one crisp interview question (1-2 sentences) with zero preamble, zero bullets, and zero answers.'
+      : 'You are a strict, constructive technical interviewer evaluating a candidate response. Follow the exact requested feedback format concisely.';
+
   let output = '';
   await streamInterviewAnswer(
     { ...config, interviewMode: 'auto', responseStyle: 'concise' },
     { questionText: prompt },
     {
+      systemPromptOverride,
       onChunk: (c) => {
         output += c;
       },
