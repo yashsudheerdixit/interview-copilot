@@ -36,7 +36,12 @@
     "extraResources": [
       {
         "from": "stt",
-        "to": "stt"
+        "to": "stt",
+        "filter": [
+          "**/*",
+          "!__pycache__/**",
+          "!**/*.pyc"
+        ]
       }
     ],
     "win": {
