@@ -407,9 +407,17 @@ function startRecorderCycle() {
 
   const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
     ? 'audio/webm;codecs=opus'
-    : 'audio/webm';
+    : MediaRecorder.isTypeSupported('audio/webm')
+      ? 'audio/webm'
+      : '';
 
-  mediaRecorder = new MediaRecorder(mixedDest.stream, { mimeType });
+  try {
+    mediaRecorder = mimeType
+      ? new MediaRecorder(mixedDest.stream, { mimeType })
+      : new MediaRecorder(mixedDest.stream);
+  } catch {
+    mediaRecorder = new MediaRecorder(mixedDest.stream);
+  }
   mediaRecorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) recordedChunks.push(e.data);
   };
@@ -515,9 +523,15 @@ btnClear.addEventListener('click', () => {
   renderTranscriptList();
   answerView.innerHTML = '<div class="answer-empty"><div class="empty-title">Cleared</div><p>Ready for the next question.</p></div>';
   setPipelineState(isListening ? 'listening' : 'idle', isListening ? 'Listening' : 'Idle');
+  btnClear.textContent = 'Cleared ✓';
+  setTimeout(() => { btnClear.textContent = '🗑 Clear'; }, 1500);
 });
 
 btnCompact.addEventListener('click', async () => {
+  if (!isCompact) {
+    settingsDrawer.classList.add('hidden');
+    if (!mockDrawer.classList.contains('hidden')) btnCloseMock.click();
+  }
   isCompact = !isCompact;
   await api.toggleCompact(isCompact);
   splitBody.classList.toggle('hidden', isCompact);
@@ -538,11 +552,15 @@ btnExport.addEventListener('click', async () => {
   const exportable = qaItems.filter((x) => x.answer || x.error);
   const res = await api.exportSession(exportable);
   if (res && res.ok) {
+    btnExport.textContent = 'Exported ✓';
     latencyBadge.textContent = 'Exported ✓';
-    setTimeout(() => { latencyBadge.textContent = ''; }, 2500);
+    setTimeout(() => {
+      btnExport.textContent = '📄 Export Review';
+      latencyBadge.textContent = '';
+    }, 2200);
   } else if (res && res.reason === 'empty') {
-    latencyBadge.textContent = 'Nothing to export';
-    setTimeout(() => { latencyBadge.textContent = ''; }, 2000);
+    btnExport.textContent = 'Nothing yet';
+    setTimeout(() => { btnExport.textContent = '📄 Export Review'; }, 1800);
   }
 });
 
@@ -802,11 +820,21 @@ btnCloseMock.addEventListener('click', () => {
     mockRecStream.getTracks().forEach((t) => t.stop());
     mockRecStream = null;
   }
+  btnMockRecord.disabled = false;
   btnMockRecord.textContent = '🎙 Speak Answer';
   mockDrawer.classList.add('hidden');
   if (pausedForMock) {
     pausedForMock = false;
     startListening();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!mockDrawer.classList.contains('hidden')) {
+    btnCloseMock.click();
+  } else if (!settingsDrawer.classList.contains('hidden')) {
+    btnCloseSettings.click();
   }
 });
 
@@ -845,8 +873,9 @@ btnMockNewQ.addEventListener('click', async () => {
 btnMockRecord.addEventListener('click', async () => {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
   if (mockRecorder && mockRecorder.state !== 'inactive') {
-    mockRecorder.stop();
+    btnMockRecord.disabled = true;
     btnMockRecord.textContent = 'Transcribing...';
+    mockRecorder.stop();
     return;
   }
   try {
@@ -868,11 +897,13 @@ btnMockRecord.addEventListener('click', async () => {
       if (mockRecStream === stream) mockRecStream = null;
       if (mockRecorder === rec) mockRecorder = null;
       if (mockCancelled) {
+        btnMockRecord.disabled = false;
         btnMockRecord.textContent = '🎙 Speak Answer';
         return;
       }
       const blob = new Blob(mockChunks, { type: rec.mimeType || 'audio/webm' });
       if (blob.size < 1000) {
+        btnMockRecord.disabled = false;
         btnMockRecord.textContent = '🎙 Speak Answer';
         return;
       }
@@ -887,6 +918,7 @@ btnMockRecord.addEventListener('click', async () => {
         reader.readAsDataURL(blob);
       }).catch(() => '');
       if (!base64) {
+        btnMockRecord.disabled = false;
         btnMockRecord.textContent = '🎙 Speak Answer';
         return;
       }
@@ -897,12 +929,14 @@ btnMockRecord.addEventListener('click', async () => {
         showSafeError(mockFeedbackView, err.message);
         mockFeedbackView.classList.remove('hidden');
       } finally {
+        btnMockRecord.disabled = false;
         btnMockRecord.textContent = '🎙 Speak Answer';
       }
     };
     rec.start();
     btnMockRecord.textContent = '⏹ Stop Recording';
   } catch (err) {
+    btnMockRecord.disabled = false;
     btnMockRecord.textContent = '🎙 Speak Answer';
     showSafeError(mockFeedbackView, err.message);
     mockFeedbackView.classList.remove('hidden');

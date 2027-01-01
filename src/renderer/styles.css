@@ -429,6 +429,12 @@ html, body {
   gap: 12px;
 }
 
+@media (max-width: 660px) {
+  .drawer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .setting-section {
   background: var(--bg-card);
   border: 1px solid var(--border);

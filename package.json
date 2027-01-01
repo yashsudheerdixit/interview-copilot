@@ -1,7 +1,7 @@
 {
   "name": "interview-copilot",
   "version": "1.0.0",
-  "description": "Stealth real-time AI interview copilot with system audio loopback, resume/JD context, and screen-share-hidden overlay.",
+  "description": "Local-first real-time voice & screen AI assistant built with Electron, Python faster-whisper, Windows WinRT OCR, and Groq/Ollama fallback routing.",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
