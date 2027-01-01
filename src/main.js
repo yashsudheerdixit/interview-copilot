@@ -10,9 +10,10 @@ const {
   safeStorage,
   clipboard,
 } = require('electron');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const pdfParse = require('pdf-parse');
 const {
   streamInterviewAnswer,
@@ -31,8 +32,13 @@ let activeAbortController = null;
 // Local Whisper STT Daemon
 let sttProcess = null;
 let sttPort = null;
+let sttToken = '';
 let sttStatus = 'stopped'; // stopped | starting | ready | error
 let sttError = '';
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.yashdixit.interviewcopilot');
+}
 
 const EXPANDED_HEIGHT = 400;
 const COMPACT_HEIGHT = 56;
@@ -118,7 +124,9 @@ function saveConfig(config) {
       delete toStore.groqApiKey;
     }
     delete toStore.hasGroqKey;
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(toStore, null, 2), 'utf-8');
+    const tmpPath = `${CONFIG_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(toStore, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, CONFIG_PATH);
     return true;
   } catch (err) {
     console.error('Failed to save config:', err);
@@ -184,10 +192,11 @@ function startLocalSttServer(whisperModel = 'base.en') {
   notifySttStatus();
 
   const safeModel = whisperModel === 'tiny.en' ? 'tiny.en' : 'base.en';
+  sttToken = crypto.randomBytes(24).toString('hex');
   const proc = spawn('python', [scriptPath], {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
-    env: { ...process.env, WHISPER_MODEL: safeModel },
+    env: { ...process.env, WHISPER_MODEL: safeModel, STT_TOKEN: sttToken },
   });
   sttProcess = proc;
 
@@ -241,9 +250,17 @@ function stopLocalSttServer() {
     const proc = sttProcess;
     sttProcess = null;
     sttPort = null;
+    sttToken = '';
     sttStatus = 'stopped';
     try {
-      proc.kill();
+      if (process.platform === 'win32' && proc.pid) {
+        spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        });
+      } else {
+        proc.kill('SIGTERM');
+      }
     } catch {
       // Ignore
     }
@@ -464,7 +481,7 @@ ipcMain.handle('save-config', (_event, incoming) => {
   } else {
     merged.groqApiKey = incoming.groqApiKey.trim();
   }
-  merged.opacity = Math.min(1, Math.max(0.35, Number(merged.opacity) || 0.94));
+  merged.opacity = Math.min(1, Math.max(0.18, Number(merged.opacity) || 0.94));
   merged.silenceMs = Math.min(4000, Math.max(500, Math.round(Number(merged.silenceMs) || 1100)));
   merged.fontSize = Math.min(20, Math.max(11, Math.round(Number(merged.fontSize) || 14)));
   merged.vadThreshold = Math.min(0.2, Math.max(0.005, Number(merged.vadThreshold) || 0.018));
@@ -594,6 +611,10 @@ ipcMain.handle('parse-resume-file', async () => {
     const fileName = path.basename(filePath);
 
     if (ext === '.pdf') {
+      const stat = fs.statSync(filePath);
+      if (stat.size > 25 * 1024 * 1024) {
+        return { fileName, text: '', error: 'PDF file exceeds 25 MB limit.' };
+      }
       const dataBuffer = fs.readFileSync(filePath);
       const parsed = await pdfParse(dataBuffer);
       return { fileName, text: (parsed.text || '').trim() };
@@ -622,11 +643,15 @@ ipcMain.handle('transcribe-audio', async (_event, payload) => {
   if (!payload || typeof payload !== 'object' || typeof payload.audioBase64 !== 'string' || !payload.audioBase64) {
     throw new Error('Invalid audio payload');
   }
+  if (payload.audioBase64.length > 34 * 1024 * 1024) {
+    throw new Error('Audio payload exceeds 25 MB limit.');
+  }
   const config = loadConfig();
   return await transcribeAudioChunk(config, {
     audioBase64: payload.audioBase64,
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : 'audio/webm',
     sttPort,
+    sttToken,
   });
 });
 
@@ -640,10 +665,10 @@ ipcMain.handle('generate-answer', async (event, payload) => {
   const requestId = String(payload.requestId || '');
   const cleanPayload = {
     requestId,
-    questionText: typeof payload.questionText === 'string' ? payload.questionText : '',
-    audioBase64: typeof payload.audioBase64 === 'string' ? payload.audioBase64 : '',
+    questionText: typeof payload.questionText === 'string' ? payload.questionText.slice(0, 12000) : '',
+    audioBase64: typeof payload.audioBase64 === 'string' && payload.audioBase64.length <= 34 * 1024 * 1024 ? payload.audioBase64 : '',
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : 'audio/webm',
-    imageBase64: typeof payload.imageBase64 === 'string' ? payload.imageBase64 : '',
+    imageBase64: typeof payload.imageBase64 === 'string' && payload.imageBase64.length <= 20 * 1024 * 1024 ? payload.imageBase64 : '',
     history: Array.isArray(payload.history)
       ? payload.history
           .filter((t) => t && typeof t === 'object')
@@ -660,6 +685,7 @@ ipcMain.handle('generate-answer', async (event, payload) => {
     await streamInterviewAnswer(config, cleanPayload, {
       signal: currentController.signal,
       sttPort,
+      sttToken,
       onChunk: (textChunk) => {
         if (!event.sender.isDestroyed()) {
           event.sender.send('ai-stream-chunk', { requestId, text: textChunk });

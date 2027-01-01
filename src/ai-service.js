@@ -160,14 +160,16 @@ function extractScreenTextWindowsOCR(imageBase64) {
   });
 }
 
-async function transcribeWithLocalWhisper(sttPort, audioBase64) {
+async function transcribeWithLocalWhisper(sttPort, audioBase64, sttToken = '') {
   if (!sttPort) {
     throw new Error('Local Whisper STT server is still starting or unavailable.');
   }
   const buffer = Buffer.from(audioBase64, 'base64');
+  const headers = { 'Content-Type': 'application/octet-stream' };
+  if (sttToken) headers['X-STT-Token'] = sttToken;
   const res = await fetch(`http://127.0.0.1:${sttPort}/transcribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' },
+    headers,
     body: buffer,
     signal: AbortSignal.timeout(15000),
   });
@@ -179,13 +181,23 @@ async function transcribeWithLocalWhisper(sttPort, audioBase64) {
   return (json.text || '').trim();
 }
 
+function extensionForMime(mimeType = 'audio/webm') {
+  const low = String(mimeType || '').toLowerCase();
+  if (low.includes('wav')) return 'wav';
+  if (low.includes('ogg')) return 'ogg';
+  if (low.includes('mp4') || low.includes('m4a')) return 'm4a';
+  if (low.includes('mpeg') || low.includes('mp3')) return 'mp3';
+  return 'webm';
+}
+
 async function transcribeWithGroqWhisper(config, audioBase64, mimeType = 'audio/webm') {
   if (!config.groqApiKey) {
     throw new Error('Groq API key is missing.');
   }
   const buffer = Buffer.from(audioBase64, 'base64');
+  const ext = extensionForMime(mimeType);
   const formData = new FormData();
-  formData.append('file', new Blob([buffer], { type: mimeType }), 'audio.webm');
+  formData.append('file', new Blob([buffer], { type: mimeType }), `audio.${ext}`);
   formData.append('model', 'whisper-large-v3-turbo');
 
   const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -202,10 +214,10 @@ async function transcribeWithGroqWhisper(config, audioBase64, mimeType = 'audio/
   return (json.text || '').trim();
 }
 
-async function transcribeAudioChunk(config, { audioBase64, mimeType = 'audio/webm', sttPort = null }) {
+async function transcribeAudioChunk(config, { audioBase64, mimeType = 'audio/webm', sttPort = null, sttToken = '' }) {
   if (config.sttMode !== 'cloud' && sttPort) {
     try {
-      return await transcribeWithLocalWhisper(sttPort, audioBase64);
+      return await transcribeWithLocalWhisper(sttPort, audioBase64, sttToken);
     } catch (err) {
       if (config.groqApiKey) {
         return await transcribeWithGroqWhisper(config, audioBase64, mimeType);
@@ -216,10 +228,10 @@ async function transcribeAudioChunk(config, { audioBase64, mimeType = 'audio/web
   if (config.groqApiKey) {
     return await transcribeWithGroqWhisper(config, audioBase64, mimeType);
   }
-  return await transcribeWithLocalWhisper(sttPort, audioBase64);
+  return await transcribeWithLocalWhisper(sttPort, audioBase64, sttToken);
 }
 
-async function resolveInputToText(config, payload, { sttPort, onTranscript }) {
+async function resolveInputToText(config, payload, { sttPort, sttToken, onTranscript }) {
   let questionText = (payload.questionText || '').trim();
 
   if (payload.audioBase64 && !questionText) {
@@ -227,6 +239,7 @@ async function resolveInputToText(config, payload, { sttPort, onTranscript }) {
       audioBase64: payload.audioBase64,
       mimeType: payload.mimeType || 'audio/webm',
       sttPort,
+      sttToken,
     });
     if (!questionText || questionText.length < 4) return '';
     if (onTranscript) onTranscript(questionText);
@@ -349,8 +362,8 @@ async function streamOllama(config, questionText, payload, { signal, onChunk, sy
 }
 
 async function streamInterviewAnswer(config, payload, callbacks) {
-  const { signal, sttPort, onChunk, onTranscript, systemPromptOverride } = callbacks;
-  const questionText = await resolveInputToText(config, payload, { sttPort, onTranscript });
+  const { signal, sttPort, sttToken, onChunk, onTranscript, systemPromptOverride } = callbacks;
+  const questionText = await resolveInputToText(config, payload, { sttPort, sttToken, onTranscript });
   if (signal && signal.aborted) {
     const abortErr = new Error('Aborted');
     abortErr.name = 'AbortError';
@@ -417,7 +430,7 @@ async function fetchGitHubProjectsSummary(username) {
   if (!cleanUser) throw new Error('Invalid GitHub username');
 
   const res = await fetch(
-    `https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?sort=updated&per_page=8`,
+    `https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?sort=updated&per_page=20`,
     {
       headers: {
         'User-Agent': 'interview-copilot',

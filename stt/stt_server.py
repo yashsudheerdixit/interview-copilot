@@ -1,3 +1,4 @@
+import hmac
 import io
 import json
 import os
@@ -7,6 +8,8 @@ import av
 import numpy as np
 
 MODEL_SIZE = os.environ.get("WHISPER_MODEL", "tiny.en")
+STT_TOKEN = os.environ.get("STT_TOKEN", "")
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 model = None
 
 
@@ -40,7 +43,23 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def _check_local_and_auth(self, require_token: bool = False) -> bool:
+        raw_host = (self.headers.get("Host") or "").split(":", 1)[0].strip().lower()
+        if raw_host and raw_host not in ALLOWED_HOSTS:
+            self.send_response(403)
+            self.end_headers()
+            return False
+        if require_token and STT_TOKEN:
+            provided = self.headers.get("X-STT-Token", "")
+            if not hmac.compare_digest(provided, STT_TOKEN):
+                self.send_response(401)
+                self.end_headers()
+                return False
+        return True
+
     def do_GET(self):
+        if not self._check_local_and_auth(require_token=False):
+            return
         if self.path == "/health":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -51,6 +70,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if not self._check_local_and_auth(require_token=True):
+            return
         if self.path != "/transcribe":
             self.send_response(404)
             self.end_headers()
