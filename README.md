@@ -15,7 +15,7 @@ A lightweight Windows desktop AI assistant built with **Electron**, **Python (`f
 
 - **OS-Level Secret Encryption:** API keys are encrypted at rest using Electron `safeStorage` (Windows DPAPI) and never exposed to the renderer process.
 - **Renderer Isolation:** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, strict Content-Security-Policy (`CSP`), blocked external navigation (`will-navigate`), and denied popup windows.
-- **Permission Lockdown:** `setPermissionRequestHandler` restricts permissions strictly to local `media` capture from `file://` origins.
+- **Permission Lockdown:** `setPermissionRequestHandler` restricts permissions strictly to local `media` capture and `clipboard-sanitized-write` from `file://` origins.
 - **Electron Fuses:** `RunAsNode: false`, `EnableCookieEncryption: true`, `EnableNodeOptionsEnvironmentVariable: false`, `EnableNodeCliInspectArguments: false`, and `OnlyLoadAppFromAsar: true` applied via `@electron/fuses`.
 
 ## Quick Start

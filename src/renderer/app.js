@@ -561,6 +561,10 @@ btnExport.addEventListener('click', async () => {
   } else if (res && res.reason === 'empty') {
     btnExport.textContent = 'Nothing yet';
     setTimeout(() => { btnExport.textContent = '📄 Export Review'; }, 1800);
+  } else if (res && res.reason && res.reason !== 'canceled') {
+    btnExport.textContent = 'Export Failed';
+    btnExport.title = res.reason;
+    setTimeout(() => { btnExport.textContent = '📄 Export Review'; }, 2500);
   }
 });
 
