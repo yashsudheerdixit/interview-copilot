@@ -118,17 +118,23 @@ function renderMarkdown(md) {
     .replace(/>/g, '&gt;');
 
   const codeBlocks = [];
-  let text = escaped.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+  let text = escaped.replace(/```(\w*)\r?\n([\s\S]*?)```/g, (_m, lang, code) => {
     const idx = codeBlocks.length;
     const safeLang = lang || 'code';
     codeBlocks.push(
       `<div class="code-block-wrap"><div class="code-block-header"><span>${safeLang}</span><button class="copy-btn">Copy</button></div><pre><code>${code.trimEnd()}</code></pre></div>`
     );
-    return `@@CODEBLOCK_${idx}@@`;
+    return `\uE000CODEBLOCK_${idx}\uE001`;
+  });
+
+  const inlineCodes = [];
+  text = text.replace(/`([^`\r\n]+)`/g, (_m, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code>${code}</code>`);
+    return `\uE000INLINECODE_${idx}\uE001`;
   });
 
   text = text
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
@@ -151,12 +157,13 @@ function renderMarkdown(md) {
         inList = false;
       }
       if (line.trim() === '') continue;
-      html += line.startsWith('@@CODEBLOCK_') ? line : `<p>${line}</p>`;
+      html += line.startsWith('\uE000CODEBLOCK_') ? line : `<p>${line}</p>`;
     }
   }
   if (inList) html += '</ul>';
 
-  return html.replace(/@@CODEBLOCK_(\d+)@@/g, (_m, i) => codeBlocks[Number(i)] || '');
+  html = html.replace(/\uE000INLINECODE_(\d+)\uE001/g, (_m, i) => inlineCodes[Number(i)] || '');
+  return html.replace(/\uE000CODEBLOCK_(\d+)\uE001/g, (_m, i) => codeBlocks[Number(i)] || '');
 }
 
 function renderTranscriptList() {
@@ -570,12 +577,18 @@ btnCheckOllama.addEventListener('click', async () => {
       ? `Running (${res.models.slice(0, 3).join(', ')})`
       : 'Running (no models pulled)';
   } else {
-    ollamaStatusText.textContent = 'Not running (install/start Ollama)';
+    ollamaStatusText.textContent = res.error ? res.error : 'Not running (install/start Ollama)';
   }
 });
 
 btnUploadResume.addEventListener('click', async () => {
   const res = await api.parseResumeFile();
+  if (res && res.error) {
+    btnUploadResume.textContent = 'Parse Error';
+    btnUploadResume.title = res.error;
+    setTimeout(() => { btnUploadResume.textContent = 'Upload PDF / TXT'; }, 2500);
+    return;
+  }
   if (res && res.text) {
     cfgResume.value = res.text;
     config.resumeText = res.text;

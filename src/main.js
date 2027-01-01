@@ -327,11 +327,15 @@ function createWindow() {
     startLocalSttServer(config.whisperModel || 'base.en');
   }
 
-  // Silently validate & auto-update active Groq models on startup
+  // Silently validate & auto-update active Groq models on startup (re-read latest config to avoid clobbering user edits)
   if (config.groqApiKey) {
-    syncActiveGroqModels(config).then((res) => {
+    const probeCfg = { ...config };
+    syncActiveGroqModels(probeCfg).then((res) => {
       if (res.updated) {
-        saveConfig(config);
+        const latest = loadConfig();
+        latest.groqModel = probeCfg.groqModel;
+        latest.groqCodingModel = probeCfg.groqCodingModel;
+        saveConfig(latest);
       }
     }).catch(() => {});
   }

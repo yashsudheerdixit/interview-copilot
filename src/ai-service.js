@@ -51,20 +51,17 @@ function buildSystemPrompt(config) {
   return parts.join('\n\n');
 }
 
-function validateLoopbackUrl(rawUrl, fallback = 'http://127.0.0.1:11434') {
-  try {
-    const parsed = new URL(rawUrl || fallback);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('Invalid protocol');
-    }
-    const host = parsed.hostname.toLowerCase();
-    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
-      throw new Error('Only localhost/127.0.0.1 Ollama URLs are permitted');
-    }
-    return parsed.origin;
-  } catch {
-    return fallback;
+function validateLoopbackUrl(rawUrl) {
+  const input = (rawUrl || 'http://127.0.0.1:11434').trim();
+  const parsed = new URL(input);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http/https Ollama URLs are permitted.');
   }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1' && host !== '[::1]') {
+    throw new Error('Only localhost / 127.0.0.1 Ollama URLs are permitted.');
+  }
+  return parsed.origin;
 }
 
 async function parseSSEStream(response, onEvent) {
@@ -308,7 +305,7 @@ async function streamGroq(config, questionText, payload, { signal, onChunk }) {
 }
 
 async function streamOllama(config, questionText, payload, { signal, onChunk }) {
-  const baseUrl = validateLoopbackUrl(config.ollamaUrl, 'http://127.0.0.1:11434');
+  const baseUrl = validateLoopbackUrl(config.ollamaUrl);
   const model = config.ollamaModel || 'qwen2.5-coder:3b';
 
   const messages = [{ role: 'system', content: buildSystemPrompt(config) }];
@@ -400,7 +397,7 @@ async function streamInterviewAnswer(config, payload, callbacks) {
 
 async function checkOllamaStatus(ollamaUrl = 'http://127.0.0.1:11434') {
   try {
-    const baseUrl = validateLoopbackUrl(ollamaUrl, 'http://127.0.0.1:11434');
+    const baseUrl = validateLoopbackUrl(ollamaUrl);
     const res = await fetch(`${baseUrl}/api/tags`, {
       method: 'GET',
       signal: AbortSignal.timeout(2500),
@@ -409,8 +406,8 @@ async function checkOllamaStatus(ollamaUrl = 'http://127.0.0.1:11434') {
     const data = await res.json();
     const models = (data.models || []).map((m) => m.name);
     return { running: true, models };
-  } catch {
-    return { running: false, models: [] };
+  } catch (err) {
+    return { running: false, models: [], error: err.message };
   }
 }
 
